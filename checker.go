@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/dustin/go-humanize"
@@ -54,6 +56,7 @@ type Opt struct {
 	TCP4                bool          `short:"4" description:"use tcp4 only"`
 	TCP6                bool          `short:"6" description:"use tcp6 only"`
 	VerifySSL           bool          `long:"verify-ssl" description:"verify SSL certificate"`
+	Paranoid            bool          `long:"paranoid" description:"reject local and private connection addresses"`
 	Version             bool          `short:"v" long:"version" description:"Show version"`
 	bufferSize          uint64
 	expectByte          []byte
@@ -72,12 +75,45 @@ func (e *RequestError) Code() int {
 	return e.code
 }
 
+var nonPublicPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("fec0::/10"),
+}
+
+// checkPublicAddress rejects connections to non-public addresses before dialing.
+func checkPublicAddress(_ context.Context, _, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("invalid connection address %q: %w", address, err)
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return fmt.Errorf("invalid connection IP %q: %w", host, err)
+	}
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return fmt.Errorf("paranoid mode: connection to non-public IP %s is forbidden", ip)
+	}
+	for _, prefix := range nonPublicPrefixes {
+		if prefix.Contains(ip) {
+			return fmt.Errorf("paranoid mode: connection to non-public IP %s is forbidden", ip)
+		}
+	}
+	return nil
+}
+
 func (opt *Opt) MakeTransport() http.RoundTripper {
-	baseDialFunc := (&net.Dialer{
+	dialer := &net.Dialer{
 		Timeout:   opt.Timeout,
 		KeepAlive: 30 * time.Second,
 		DualStack: true,
-	}).DialContext
+	}
+	if opt.Paranoid {
+		dialer.ControlContext = checkPublicAddress
+	}
+	baseDialFunc := dialer.DialContext
 	tcpMode := "tcp"
 	if opt.TCP4 {
 		tcpMode = "tcp4"

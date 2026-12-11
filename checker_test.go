@@ -4,8 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestExpectedStatusCodeMatched(t *testing.T) {
@@ -215,5 +220,79 @@ func TestMakeTransportWithVerifySSLTrue(t *testing.T) {
 	}
 	if transport.TLSClientConfig.InsecureSkipVerify != false {
 		t.Fatalf("MakeTransport() TLSClientConfig.InsecureSkipVerify = %v, want %v", transport.TLSClientConfig.InsecureSkipVerify, false)
+	}
+}
+
+func TestCheckPublicAddress(t *testing.T) {
+	tests := []struct {
+		address string
+		allowed bool
+	}{
+		{"8.8.8.8:443", true},
+		{"[2606:4700:4700::1111]:443", true},
+		{"[::ffff:8.8.8.8]:443", true},
+		{"127.0.0.1:443", false},
+		{"10.0.0.1:443", false},
+		{"172.31.0.1:443", false},
+		{"192.168.1.1:443", false},
+		{"169.254.169.254:443", false},
+		{"100.64.0.1:443", false},
+		{"0.1.2.3:443", false},
+		{"240.0.0.1:443", false},
+		{"224.0.0.1:443", false},
+		{"[::1]:443", false},
+		{"[::]:443", false},
+		{"[fc00::1]:443", false},
+		{"[fe80::1]:443", false},
+		{"[fec0::1]:443", false},
+		{"[::ffff:127.0.0.1]:443", false},
+		{"[::ffff:10.0.0.1]:443", false},
+		{"not-an-ip:443", false},
+		{"invalid", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.address, func(t *testing.T) {
+			err := checkPublicAddress(context.Background(), "tcp", tt.address, nil)
+			if tt.allowed && err != nil {
+				t.Fatalf("checkPublicAddress(%q) error = %v, want nil", tt.address, err)
+			}
+			if !tt.allowed && err == nil {
+				t.Fatalf("checkPublicAddress(%q) error = nil, want error", tt.address)
+			}
+		})
+	}
+}
+
+func TestParanoidRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("SplitHostPort() error = %v", err)
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatalf("Atoi() error = %v", err)
+	}
+
+	for _, ip := range []string{host, "localhost"} {
+		t.Run(ip, func(t *testing.T) {
+			opt := Opt{Hostname: ip, IPAddress: ip, Port: portNumber, Expect: "HTTP/1.1 200", Timeout: 5 * time.Second}
+			msg, code := opt.runRequest(context.Background(), opt.BuildClient())
+			if code != OK {
+				t.Fatalf("runRequest() code = %d, want %d; msg = %s", code, OK, msg)
+			}
+
+			opt.Paranoid = true
+			msg, code = opt.runRequest(context.Background(), opt.BuildClient())
+			if code != CRITICAL {
+				t.Fatalf("runRequest() code = %d, want %d; msg = %s", code, CRITICAL, msg)
+			}
+			if !strings.Contains(msg, "paranoid mode: connection to non-public IP") {
+				t.Fatalf("runRequest() msg = %q, want paranoid rejection", msg)
+			}
+		})
 	}
 }

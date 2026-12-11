@@ -34,6 +34,7 @@ Application Options:
   -4                              use tcp4 only
   -6                              use tcp6 only
       --verify-ssl                verify SSL certificate
+      --paranoid                  reject local and private connection addresses
   -v, --version                   Show version
 
 Help Options:
@@ -61,3 +62,17 @@ wait for success
 Give up waiting for success
 ```
 
+restrict connection addresses
+
+```
+% ./check_http2 -S -H example.com --paranoid
+```
+
+Paranoid mode checks each resolved IP immediately before connecting and rejects
+loopback, private, link-local, shared carrier-grade NAT, multicast, unspecified,
+and other non-public addresses. A rejected connection returns CRITICAL. It is
+disabled by default. Since the address check is based on the resolved IP,
+network-level controls are still needed where address translation or routing
+can map public addresses to internal services.
+
+---
