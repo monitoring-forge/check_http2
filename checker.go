@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -80,10 +81,43 @@ var nonPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("fec0::/10"),
 }
 
-// checkPublicAddress rejects connections to non-public addresses before dialing.
+// localIPs returns the IP addresses assigned to the host's own interfaces,
+// like getifaddrs(3), so a connection back to the host itself is rejected even
+// when the address is globally routable.
+var localIPs = sync.OnceValues(loadLocalIPs)
+
+func loadLocalIPs() (map[netip.Addr]struct{}, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, fmt.Errorf("failed to list network interfaces: %w", err)
+	}
+	ips := make(map[netip.Addr]struct{})
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			return nil, fmt.Errorf("failed to list addresses of %s: %w", iface.Name, err)
+		}
+		for _, addr := range addrs {
+			ipnet, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(ipnet.IP)
+			if !ok {
+				continue
+			}
+			ips[ip.Unmap()] = struct{}{}
+		}
+	}
+	return ips, nil
+}
+
+// checkPublicAddress rejects connections to non-public addresses after name
+// resolution and before dialing.
 func checkPublicAddress(_ context.Context, _, address string, _ syscall.RawConn) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
@@ -93,7 +127,15 @@ func checkPublicAddress(_ context.Context, _, address string, _ syscall.RawConn)
 	if err != nil {
 		return fmt.Errorf("invalid connection IP %q: %w", host, err)
 	}
-	ip = ip.Unmap()
+	local, err := localIPs()
+	if err != nil {
+		// Fail closed: if the interface addresses cannot be inspected, do not connect.
+		return fmt.Errorf("paranoid mode: failed to list local interface addresses: %w", err)
+	}
+	return checkAddress(ip.Unmap(), local)
+}
+
+func checkAddress(ip netip.Addr, local map[netip.Addr]struct{}) error {
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
 		return fmt.Errorf("paranoid mode: connection to non-public IP %s is forbidden", ip)
 	}
@@ -101,6 +143,9 @@ func checkPublicAddress(_ context.Context, _, address string, _ syscall.RawConn)
 		if prefix.Contains(ip) {
 			return fmt.Errorf("paranoid mode: connection to non-public IP %s is forbidden", ip)
 		}
+	}
+	if _, ok := local[ip]; ok {
+		return fmt.Errorf("paranoid mode: connection to local interface IP %s is forbidden", ip)
 	}
 	return nil
 }

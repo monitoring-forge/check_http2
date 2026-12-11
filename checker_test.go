@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -244,6 +246,7 @@ func TestCheckPublicAddress(t *testing.T) {
 		{"[::]:443", false},
 		{"[fc00::1]:443", false},
 		{"[fe80::1]:443", false},
+		{"[64:ff9b::1]:443", false},
 		{"[fec0::1]:443", false},
 		{"[::ffff:127.0.0.1]:443", false},
 		{"[::ffff:10.0.0.1]:443", false},
@@ -294,5 +297,66 @@ func TestParanoidRequest(t *testing.T) {
 				t.Fatalf("runRequest() msg = %q, want paranoid rejection", msg)
 			}
 		})
+	}
+}
+
+func TestCheckAddressLocalInterface(t *testing.T) {
+	// Globally routable addresses are still rejected when assigned to this host.
+	local := map[netip.Addr]struct{}{
+		netip.MustParseAddr("2001:db8::1"): {},
+		netip.MustParseAddr("8.8.8.8"):     {},
+	}
+	for _, addr := range []string{"2001:db8::1", "8.8.8.8"} {
+		err := checkAddress(netip.MustParseAddr(addr), local)
+		if err == nil || !strings.Contains(err.Error(), "local interface IP") {
+			t.Fatalf("checkAddress(%q) error = %v, want local interface IP error", addr, err)
+		}
+	}
+	if err := checkAddress(netip.MustParseAddr("1.1.1.1"), local); err != nil {
+		t.Fatalf("checkAddress(1.1.1.1) error = %v, want nil", err)
+	}
+}
+
+func TestLoadLocalIPs(t *testing.T) {
+	ips, err := loadLocalIPs()
+	if err != nil {
+		t.Fatalf("loadLocalIPs() error = %v", err)
+	}
+	if _, ok := ips[netip.MustParseAddr("127.0.0.1")]; !ok {
+		t.Fatal("loadLocalIPs() does not contain 127.0.0.1")
+	}
+}
+
+func TestCheckPublicAddressRejectsLocalInterfaceIP(t *testing.T) {
+	orig := localIPs
+	t.Cleanup(func() { localIPs = orig })
+	localIPs = func() (map[netip.Addr]struct{}, error) {
+		return map[netip.Addr]struct{}{
+			netip.MustParseAddr("8.8.8.8"): {},
+		}, nil
+	}
+
+	// Rejection happens before connecting, so nothing needs to be listening.
+	opt := Opt{Hostname: "8.8.8.8", IPAddress: "8.8.8.8", Port: 443, Paranoid: true, Timeout: 5 * time.Second}
+	msg, code := opt.runRequest(context.Background(), opt.BuildClient())
+	if code != CRITICAL {
+		t.Fatalf("runRequest() code = %d, want %d; msg = %s", code, CRITICAL, msg)
+	}
+	if !strings.Contains(msg, "local interface IP") {
+		t.Fatalf("runRequest() msg = %q, want local interface IP rejection", msg)
+	}
+}
+
+func TestCheckPublicAddressInterfaceListError(t *testing.T) {
+	orig := localIPs
+	t.Cleanup(func() { localIPs = orig })
+	localIPs = func() (map[netip.Addr]struct{}, error) {
+		return nil, errors.New("getifaddrs failed")
+	}
+
+	// Fail closed: do not connect when the interface addresses are unknown.
+	err := checkPublicAddress(context.Background(), "tcp", "8.8.8.8:443", nil)
+	if err == nil || !strings.Contains(err.Error(), "getifaddrs failed") {
+		t.Fatalf("checkPublicAddress() error = %v, want interface list error", err)
 	}
 }
