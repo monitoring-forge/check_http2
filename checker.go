@@ -132,7 +132,7 @@ func checkPublicAddress(_ context.Context, _, address string, _ syscall.RawConn)
 		// Fail closed: if the interface addresses cannot be inspected, do not connect.
 		return fmt.Errorf("paranoid mode: failed to list local interface addresses: %w", err)
 	}
-	return checkAddress(ip.Unmap(), local)
+	return checkAddress(ip.Unmap().WithZone(""), local)
 }
 
 func checkAddress(ip netip.Addr, local map[netip.Addr]struct{}) error {
