@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.0.27](https://github.com/monitoring-forge/check_http2/compare/v0.0.26...v0.0.27) - 2026-12-11
+
+- ci: bump Songmu/tagpr from 1.21.4 to 1.22.0 in the tagpr group by @dependabot[bot] in https://github.com/monitoring-forge/check_http2/pull/45
+- go: bump golang.org/x/sys from 0.49.0 to 0.50.0 in the dependencies group by @dependabot[bot] in https://github.com/monitoring-forge/check_http2/pull/46
+- ci: bump the dependencies group with 2 updates by @dependabot[bot] in https://github.com/monitoring-forge/check_http2/pull/48
+
 ## [v0.0.26](https://github.com/monitoring-forge/check_http2/compare/v0.0.25...v0.0.26) - 2026-10-31
 
 - Sync files with `monitoring-forge/github-common` by @monitoring-forge-files-sync-action[bot] in https://github.com/monitoring-forge/check_http2/pull/27
