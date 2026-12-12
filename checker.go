@@ -8,13 +8,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
 
 	"github.com/dustin/go-humanize"
+	"github.com/monitoring-forge/egressguard"
 )
 
 // HumanBytes is a custom type to handle human-readable byte inputs
@@ -76,88 +74,19 @@ func (e *RequestError) Code() int {
 	return e.code
 }
 
-var nonPublicPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b::/96"),
-	netip.MustParsePrefix("fec0::/10"),
-}
-
-// localIPs returns the IP addresses assigned to the host's own interfaces,
-// like getifaddrs(3), so a connection back to the host itself is rejected even
-// when the address is globally routable.
-var localIPs = sync.OnceValues(loadLocalIPs)
-
-func loadLocalIPs() (map[netip.Addr]struct{}, error) {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil, fmt.Errorf("failed to list network interfaces: %w", err)
-	}
-	ips := make(map[netip.Addr]struct{})
-	for _, iface := range ifaces {
-		addrs, err := iface.Addrs()
-		if err != nil {
-			return nil, fmt.Errorf("failed to list addresses of %s: %w", iface.Name, err)
-		}
-		for _, addr := range addrs {
-			ipnet, ok := addr.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			ip, ok := netip.AddrFromSlice(ipnet.IP)
-			if !ok {
-				continue
-			}
-			ips[ip.Unmap()] = struct{}{}
-		}
-	}
-	return ips, nil
-}
-
-// checkPublicAddress rejects connections to non-public addresses after name
-// resolution and before dialing.
-func checkPublicAddress(_ context.Context, _, address string, _ syscall.RawConn) error {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return fmt.Errorf("invalid connection address %q: %w", address, err)
-	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return fmt.Errorf("invalid connection IP %q: %w", host, err)
-	}
-	local, err := localIPs()
-	if err != nil {
-		// Fail closed: if the interface addresses cannot be inspected, do not connect.
-		return fmt.Errorf("paranoid mode: failed to list local interface addresses: %w", err)
-	}
-	return checkAddress(ip.Unmap().WithZone(""), local)
-}
-
-func checkAddress(ip netip.Addr, local map[netip.Addr]struct{}) error {
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
-		return fmt.Errorf("paranoid mode: connection to non-public IP %s is forbidden", ip)
-	}
-	for _, prefix := range nonPublicPrefixes {
-		if prefix.Contains(ip) {
-			return fmt.Errorf("paranoid mode: connection to non-public IP %s is forbidden", ip)
-		}
-	}
-	if _, ok := local[ip]; ok {
-		return fmt.Errorf("paranoid mode: connection to local interface IP %s is forbidden", ip)
-	}
-	return nil
-}
-
 func (opt *Opt) MakeTransport() http.RoundTripper {
 	dialer := &net.Dialer{
 		Timeout:   opt.Timeout,
 		KeepAlive: 30 * time.Second,
 		DualStack: true,
 	}
+	var guardErr error
 	if opt.Paranoid {
-		dialer.ControlContext = checkPublicAddress
+		var guard *egressguard.Guard
+		guard, guardErr = egressguard.New(egressguard.WithInterfaceAddresses())
+		if guardErr == nil {
+			dialer.ControlContext = guard.ControlContext
+		}
 	}
 	baseDialFunc := dialer.DialContext
 	tcpMode := "tcp"
@@ -168,6 +97,9 @@ func (opt *Opt) MakeTransport() http.RoundTripper {
 		tcpMode = "tcp6"
 	}
 	dialFunc := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if guardErr != nil {
+			return nil, fmt.Errorf("paranoid mode: initialize egress guard: %w", guardErr)
+		}
 		addr := net.JoinHostPort(opt.IPAddress, fmt.Sprintf("%d", opt.Port))
 		return baseDialFunc(ctx, tcpMode, addr)
 	}

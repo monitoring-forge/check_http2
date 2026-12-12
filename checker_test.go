@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/monitoring-forge/egressguard"
 )
 
 func TestExpectedStatusCodeMatched(t *testing.T) {
@@ -225,47 +227,6 @@ func TestMakeTransportWithVerifySSLTrue(t *testing.T) {
 	}
 }
 
-func TestCheckPublicAddress(t *testing.T) {
-	tests := []struct {
-		address string
-		allowed bool
-	}{
-		{"8.8.8.8:443", true},
-		{"[2606:4700:4700::1111]:443", true},
-		{"[::ffff:8.8.8.8]:443", true},
-		{"127.0.0.1:443", false},
-		{"10.0.0.1:443", false},
-		{"172.31.0.1:443", false},
-		{"192.168.1.1:443", false},
-		{"169.254.169.254:443", false},
-		{"100.64.0.1:443", false},
-		{"0.1.2.3:443", false},
-		{"240.0.0.1:443", false},
-		{"224.0.0.1:443", false},
-		{"[::1]:443", false},
-		{"[::]:443", false},
-		{"[fc00::1]:443", false},
-		{"[fe80::1]:443", false},
-		{"[64:ff9b::1]:443", false},
-		{"[fec0::1]:443", false},
-		{"[::ffff:127.0.0.1]:443", false},
-		{"[::ffff:10.0.0.1]:443", false},
-		{"not-an-ip:443", false},
-		{"invalid", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.address, func(t *testing.T) {
-			err := checkPublicAddress(context.Background(), "tcp", tt.address, nil)
-			if tt.allowed && err != nil {
-				t.Fatalf("checkPublicAddress(%q) error = %v, want nil", tt.address, err)
-			}
-			if !tt.allowed && err == nil {
-				t.Fatalf("checkPublicAddress(%q) error = nil, want error", tt.address)
-			}
-		})
-	}
-}
-
 func TestParanoidRequest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -293,70 +254,59 @@ func TestParanoidRequest(t *testing.T) {
 			if code != CRITICAL {
 				t.Fatalf("runRequest() code = %d, want %d; msg = %s", code, CRITICAL, msg)
 			}
-			if !strings.Contains(msg, "paranoid mode: connection to non-public IP") {
+			if !strings.Contains(msg, egressguard.ErrBlocked.Error()) {
 				t.Fatalf("runRequest() msg = %q, want paranoid rejection", msg)
 			}
 		})
 	}
 }
 
-func TestCheckAddressLocalInterface(t *testing.T) {
-	// Globally routable addresses are still rejected when assigned to this host.
-	local := map[netip.Addr]struct{}{
-		netip.MustParseAddr("2001:db8::1"): {},
-		netip.MustParseAddr("8.8.8.8"):     {},
-	}
-	for _, addr := range []string{"2001:db8::1", "8.8.8.8"} {
-		err := checkAddress(netip.MustParseAddr(addr), local)
-		if err == nil || !strings.Contains(err.Error(), "local interface IP") {
-			t.Fatalf("checkAddress(%q) error = %v, want local interface IP error", addr, err)
-		}
-	}
-	if err := checkAddress(netip.MustParseAddr("1.1.1.1"), local); err != nil {
-		t.Fatalf("checkAddress(1.1.1.1) error = %v, want nil", err)
-	}
-}
-
-func TestLoadLocalIPs(t *testing.T) {
-	ips, err := loadLocalIPs()
+func TestParanoidChecksIPAddress(t *testing.T) {
+	opt := Opt{Hostname: "example.com", IPAddress: "192.0.2.1", Port: 80, Paranoid: true, Timeout: time.Second}
+	transport, err := getTransport(&opt)
 	if err != nil {
-		t.Fatalf("loadLocalIPs() error = %v", err)
+		t.Fatal(err)
 	}
-	if _, ok := ips[netip.MustParseAddr("127.0.0.1")]; !ok {
-		t.Fatal("loadLocalIPs() does not contain 127.0.0.1")
+	conn, err := transport.DialContext(context.Background(), "tcp", "example.com:80")
+	if conn != nil {
+		conn.Close()
 	}
-}
-
-func TestCheckPublicAddressRejectsLocalInterfaceIP(t *testing.T) {
-	orig := localIPs
-	t.Cleanup(func() { localIPs = orig })
-	localIPs = func() (map[netip.Addr]struct{}, error) {
-		return map[netip.Addr]struct{}{
-			netip.MustParseAddr("8.8.8.8"): {},
-		}, nil
-	}
-
-	// Rejection happens before connecting, so nothing needs to be listening.
-	opt := Opt{Hostname: "8.8.8.8", IPAddress: "8.8.8.8", Port: 443, Paranoid: true, Timeout: 5 * time.Second}
-	msg, code := opt.runRequest(context.Background(), opt.BuildClient())
-	if code != CRITICAL {
-		t.Fatalf("runRequest() code = %d, want %d; msg = %s", code, CRITICAL, msg)
-	}
-	if !strings.Contains(msg, "local interface IP") {
-		t.Fatalf("runRequest() msg = %q, want local interface IP rejection", msg)
+	if !errors.Is(err, egressguard.ErrBlocked) {
+		t.Fatalf("DialContext() error = %v, want ErrBlocked", err)
 	}
 }
 
-func TestCheckPublicAddressInterfaceListError(t *testing.T) {
-	orig := localIPs
-	t.Cleanup(func() { localIPs = orig })
-	localIPs = func() (map[netip.Addr]struct{}, error) {
-		return nil, errors.New("getifaddrs failed")
+func TestParanoidRejectsInterfaceAddress(t *testing.T) {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// Fail closed: do not connect when the interface addresses are unknown.
-	err := checkPublicAddress(context.Background(), "tcp", "8.8.8.8:443", nil)
-	if err == nil || !strings.Contains(err.Error(), "getifaddrs failed") {
-		t.Fatalf("checkPublicAddress() error = %v, want interface list error", err)
+	defaultGuard, err := egressguard.New()
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, address := range addresses {
+		prefix, err := netip.ParsePrefix(address.String())
+		if err != nil || !prefix.Addr().Unmap().Is4() {
+			continue
+		}
+		ip := prefix.Addr().Unmap().String()
+		if defaultGuard.ControlContext(context.Background(), "tcp4", net.JoinHostPort(ip, "80"), nil) != nil {
+			continue
+		}
+		opt := Opt{IPAddress: ip, Port: 80, Paranoid: true, Timeout: time.Second}
+		transport, err := getTransport(&opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := transport.DialContext(context.Background(), "tcp", "ignored:80")
+		if conn != nil {
+			conn.Close()
+		}
+		if !errors.Is(err, egressguard.ErrBlocked) {
+			t.Fatalf("DialContext(%s) error = %v, want ErrBlocked", ip, err)
+		}
+		return
+	}
+	t.Skip("no public IPv4 interface address available")
 }

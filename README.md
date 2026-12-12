@@ -69,24 +69,20 @@ restrict connection addresses
 ```
 
 Paranoid mode checks each resolved IP immediately before connecting and rejects
-loopback, private, link-local, shared carrier-grade NAT, benchmarking, NAT64,
-multicast, unspecified, and other non-public addresses. Addresses assigned to
-the host's own network interfaces (as reported by `getifaddrs(3)`) are rejected
-as well, even when they are globally routable. A rejected connection returns
-CRITICAL:
+loopback, private, link-local, shared carrier-grade NAT, benchmarking,
+multicast, unspecified, and other special-use addresses using
+[egressguard](https://github.com/monitoring-forge/egressguard). Addresses
+assigned to the host's network interfaces are also rejected, even when they
+are globally routable. NAT64 addresses in `64:ff9b::/96` are checked against
+the embedded IPv4 address. A rejected connection returns CRITICAL:
 
 ```
-HTTP CRITICAL - Error in request: Get "http://127.0.0.1/": paranoid mode: connection to non-public IP 127.0.0.1 is forbidden
-```
-
-```
-HTTP CRITICAL - Error in request: Get "http://example.com/": paranoid mode: connection to local interface IP 203.0.113.10 is forbidden
+HTTP CRITICAL - Error in request: Get "http://127.0.0.1/": dial tcp 127.0.0.1:80: egressguard: destination address is blocked: 127.0.0.1 (tcp4)
 ```
 
 If the interface addresses cannot be listed, the connection is rejected as
-CRITICAL. It is disabled by default; in particular, the default hostname
-`127.0.0.1` is rejected when enabled. Since the address check is based on the
-resolved IP, network-level controls are still needed where address translation
-or routing can map public addresses to internal services.
+CRITICAL. Paranoid mode is disabled by default. Network-level controls are
+still needed where address translation or routing can map public addresses to
+internal services.
 
 ---
