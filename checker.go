@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dustin/go-humanize"
+	"github.com/monitoring-forge/egressguard"
 )
 
 // HumanBytes is a custom type to handle human-readable byte inputs
@@ -54,6 +55,7 @@ type Opt struct {
 	TCP4                bool          `short:"4" description:"use tcp4 only"`
 	TCP6                bool          `short:"6" description:"use tcp6 only"`
 	VerifySSL           bool          `long:"verify-ssl" description:"verify SSL certificate"`
+	Paranoid            bool          `long:"paranoid" description:"reject local and private connection addresses"`
 	Version             bool          `short:"v" long:"version" description:"Show version"`
 	bufferSize          uint64
 	expectByte          []byte
@@ -72,12 +74,20 @@ func (e *RequestError) Code() int {
 	return e.code
 }
 
-func (opt *Opt) MakeTransport() http.RoundTripper {
-	baseDialFunc := (&net.Dialer{
+func (opt *Opt) MakeTransport() (http.RoundTripper, error) {
+	dialer := &net.Dialer{
 		Timeout:   opt.Timeout,
 		KeepAlive: 30 * time.Second,
 		DualStack: true,
-	}).DialContext
+	}
+	if opt.Paranoid {
+		guard, err := egressguard.New(egressguard.WithInterfaceAddresses())
+		if err != nil {
+			return nil, fmt.Errorf("paranoid mode: initialize egress guard: %w", err)
+		}
+		dialer.ControlContext = guard.ControlContext
+	}
+	baseDialFunc := dialer.DialContext
 	tcpMode := "tcp"
 	if opt.TCP4 {
 		tcpMode = "tcp4"
@@ -127,7 +137,7 @@ func (opt *Opt) MakeTransport() http.RoundTripper {
 		ResponseHeaderTimeout: opt.Timeout,
 		TLSClientConfig:       tlsConfig,
 		ForceAttemptHTTP2:     true,
-	}
+	}, nil
 }
 
 func (opt *Opt) BuildRequest(ctx context.Context) (*http.Request, error) {

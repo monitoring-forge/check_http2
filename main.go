@@ -130,8 +130,11 @@ func (opt *Opt) verify() error {
 	return nil
 }
 
-func (opt *Opt) BuildClient() *http.Client {
-	transport := opt.MakeTransport()
+func (opt *Opt) BuildClient() (*http.Client, error) {
+	transport, err := opt.MakeTransport()
+	if err != nil {
+		return nil, err
+	}
 	client := &http.Client{
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -139,11 +142,15 @@ func (opt *Opt) BuildClient() *http.Client {
 		},
 		Timeout: opt.Timeout,
 	}
-	return client
+	return client, nil
 }
 
 func (opt *Opt) run() int {
-	client := opt.BuildClient()
+	client, err := opt.BuildClient()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		return UNKNOWN
+	}
 
 	ctx := context.Background()
 	timeout := opt.Timeout + 3*time.Second
