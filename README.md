@@ -80,8 +80,8 @@ the embedded IPv4 address. A rejected connection returns CRITICAL:
 HTTP CRITICAL - Error in request: Get "http://127.0.0.1/": dial tcp 127.0.0.1:80: egressguard: destination address is blocked: 127.0.0.1 (tcp4)
 ```
 
-If the interface addresses cannot be listed, the connection is rejected as
-CRITICAL. Paranoid mode is disabled by default. Network-level controls are
+If the interface addresses cannot be listed, the check returns UNKNOWN.
+Paranoid mode is disabled by default. Network-level controls are
 still needed where address translation or routing can map public addresses to
 internal services.
 
