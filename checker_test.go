@@ -123,7 +123,10 @@ func TestBuildRequestWithInvalidAuthorization(t *testing.T) {
 }
 
 func getTransport(opt *Opt) (*http.Transport, error) {
-	tripper := opt.MakeTransport()
+	tripper, err := opt.MakeTransport()
+	if err != nil {
+		return nil, err
+	}
 	if tripper == nil {
 		return nil, fmt.Errorf("MakeTransport() returned nil")
 	}
@@ -244,13 +247,21 @@ func TestParanoidRequest(t *testing.T) {
 	for _, ip := range []string{host, "localhost"} {
 		t.Run(ip, func(t *testing.T) {
 			opt := Opt{Hostname: ip, IPAddress: ip, Port: portNumber, Expect: "HTTP/1.1 200", Timeout: 5 * time.Second}
-			msg, code := opt.runRequest(context.Background(), opt.BuildClient())
+			client, err := opt.BuildClient()
+			if err != nil {
+				t.Fatalf("BuildClient() error = %v", err)
+			}
+			msg, code := opt.runRequest(context.Background(), client)
 			if code != OK {
 				t.Fatalf("runRequest() code = %d, want %d; msg = %s", code, OK, msg)
 			}
 
 			opt.Paranoid = true
-			msg, code = opt.runRequest(context.Background(), opt.BuildClient())
+			client, err = opt.BuildClient()
+			if err != nil {
+				t.Fatalf("BuildClient() error = %v", err)
+			}
+			msg, code = opt.runRequest(context.Background(), client)
 			if code != CRITICAL {
 				t.Fatalf("runRequest() code = %d, want %d; msg = %s", code, CRITICAL, msg)
 			}

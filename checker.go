@@ -74,19 +74,18 @@ func (e *RequestError) Code() int {
 	return e.code
 }
 
-func (opt *Opt) MakeTransport() http.RoundTripper {
+func (opt *Opt) MakeTransport() (http.RoundTripper, error) {
 	dialer := &net.Dialer{
 		Timeout:   opt.Timeout,
 		KeepAlive: 30 * time.Second,
 		DualStack: true,
 	}
-	var guardErr error
 	if opt.Paranoid {
-		var guard *egressguard.Guard
-		guard, guardErr = egressguard.New(egressguard.WithInterfaceAddresses())
-		if guardErr == nil {
-			dialer.ControlContext = guard.ControlContext
+		guard, err := egressguard.New(egressguard.WithInterfaceAddresses())
+		if err != nil {
+			return nil, fmt.Errorf("paranoid mode: initialize egress guard: %w", err)
 		}
+		dialer.ControlContext = guard.ControlContext
 	}
 	baseDialFunc := dialer.DialContext
 	tcpMode := "tcp"
@@ -97,9 +96,6 @@ func (opt *Opt) MakeTransport() http.RoundTripper {
 		tcpMode = "tcp6"
 	}
 	dialFunc := func(ctx context.Context, _, _ string) (net.Conn, error) {
-		if guardErr != nil {
-			return nil, fmt.Errorf("paranoid mode: initialize egress guard: %w", guardErr)
-		}
 		addr := net.JoinHostPort(opt.IPAddress, fmt.Sprintf("%d", opt.Port))
 		return baseDialFunc(ctx, tcpMode, addr)
 	}
@@ -141,7 +137,7 @@ func (opt *Opt) MakeTransport() http.RoundTripper {
 		ResponseHeaderTimeout: opt.Timeout,
 		TLSClientConfig:       tlsConfig,
 		ForceAttemptHTTP2:     true,
-	}
+	}, nil
 }
 
 func (opt *Opt) BuildRequest(ctx context.Context) (*http.Request, error) {
