@@ -8,4 +8,4 @@ require (
 	github.com/monitoring-forge/egressguard v0.0.2
 )
 
-require golang.org/x/sys v0.50.0 // indirect
+require golang.org/x/sys v0.51.0 // indirect
