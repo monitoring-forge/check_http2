@@ -34,6 +34,7 @@ Application Options:
   -4                              use tcp4 only
   -6                              use tcp6 only
       --verify-ssl                verify SSL certificate
+      --paranoid                  reject local and private connection addresses
   -v, --version                   Show version
 
 Help Options:
@@ -61,3 +62,27 @@ wait for success
 Give up waiting for success
 ```
 
+restrict connection addresses
+
+```
+% ./check_http2 -S -H example.com --paranoid
+```
+
+Paranoid mode checks each resolved IP immediately before connecting and rejects
+loopback, private, link-local, shared carrier-grade NAT, benchmarking,
+multicast, unspecified, and other special-use addresses using
+[egressguard](https://github.com/monitoring-forge/egressguard). Addresses
+assigned to the host's network interfaces are also rejected, even when they
+are globally routable. NAT64 addresses in `64:ff9b::/96` are checked against
+the embedded IPv4 address. A rejected connection returns CRITICAL:
+
+```
+HTTP CRITICAL - Error in request: Get "http://127.0.0.1/": dial tcp 127.0.0.1:80: egressguard: destination address is blocked: 127.0.0.1 (tcp4)
+```
+
+If the interface addresses cannot be listed, the connection is rejected as
+CRITICAL. Paranoid mode is disabled by default. Network-level controls are
+still needed where address translation or routing can map public addresses to
+internal services.
+
+---

@@ -3,9 +3,18 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/monitoring-forge/egressguard"
 )
 
 func TestExpectedStatusCodeMatched(t *testing.T) {
@@ -216,4 +225,88 @@ func TestMakeTransportWithVerifySSLTrue(t *testing.T) {
 	if transport.TLSClientConfig.InsecureSkipVerify != false {
 		t.Fatalf("MakeTransport() TLSClientConfig.InsecureSkipVerify = %v, want %v", transport.TLSClientConfig.InsecureSkipVerify, false)
 	}
+}
+
+func TestParanoidRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	host, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("SplitHostPort() error = %v", err)
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil {
+		t.Fatalf("Atoi() error = %v", err)
+	}
+
+	for _, ip := range []string{host, "localhost"} {
+		t.Run(ip, func(t *testing.T) {
+			opt := Opt{Hostname: ip, IPAddress: ip, Port: portNumber, Expect: "HTTP/1.1 200", Timeout: 5 * time.Second}
+			msg, code := opt.runRequest(context.Background(), opt.BuildClient())
+			if code != OK {
+				t.Fatalf("runRequest() code = %d, want %d; msg = %s", code, OK, msg)
+			}
+
+			opt.Paranoid = true
+			msg, code = opt.runRequest(context.Background(), opt.BuildClient())
+			if code != CRITICAL {
+				t.Fatalf("runRequest() code = %d, want %d; msg = %s", code, CRITICAL, msg)
+			}
+			if !strings.Contains(msg, egressguard.ErrBlocked.Error()) {
+				t.Fatalf("runRequest() msg = %q, want paranoid rejection", msg)
+			}
+		})
+	}
+}
+
+func TestParanoidChecksIPAddress(t *testing.T) {
+	opt := Opt{Hostname: "example.com", IPAddress: "192.0.2.1", Port: 80, Paranoid: true, Timeout: time.Second}
+	transport, err := getTransport(&opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := transport.DialContext(context.Background(), "tcp", "example.com:80")
+	if conn != nil {
+		conn.Close()
+	}
+	if !errors.Is(err, egressguard.ErrBlocked) {
+		t.Fatalf("DialContext() error = %v, want ErrBlocked", err)
+	}
+}
+
+func TestParanoidRejectsInterfaceAddress(t *testing.T) {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultGuard, err := egressguard.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range addresses {
+		prefix, err := netip.ParsePrefix(address.String())
+		if err != nil || !prefix.Addr().Unmap().Is4() {
+			continue
+		}
+		ip := prefix.Addr().Unmap().String()
+		if defaultGuard.ControlContext(context.Background(), "tcp4", net.JoinHostPort(ip, "80"), nil) != nil {
+			continue
+		}
+		opt := Opt{IPAddress: ip, Port: 80, Paranoid: true, Timeout: time.Second}
+		transport, err := getTransport(&opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := transport.DialContext(context.Background(), "tcp", "ignored:80")
+		if conn != nil {
+			conn.Close()
+		}
+		if !errors.Is(err, egressguard.ErrBlocked) {
+			t.Fatalf("DialContext(%s) error = %v, want ErrBlocked", ip, err)
+		}
+		return
+	}
+	t.Skip("no public IPv4 interface address available")
 }
