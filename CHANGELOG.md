@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.0.28](https://github.com/monitoring-forge/check_http2/compare/v0.0.27...v0.0.28) - 2026-12-26
+
+- ci: bump Songmu/tagpr from 1.22.0 to 1.22.1 in the tagpr group by @dependabot[bot] in https://github.com/monitoring-forge/check_http2/pull/53
+- Sync files with `monitoring-forge/github-common` by @monitoring-forge-files-sync-action[bot] in https://github.com/monitoring-forge/check_http2/pull/52
+- ci: bump actions/create-github-app-token from 3.4.0 to 3.5.0 in the dependencies group across 1 directory by @dependabot[bot] in https://github.com/monitoring-forge/check_http2/pull/54
+
 ## [v0.0.27](https://github.com/monitoring-forge/check_http2/compare/v0.0.26...v0.0.27) - 2026-12-12
 
 - ci: bump Songmu/tagpr from 1.21.4 to 1.22.0 in the tagpr group by @dependabot[bot] in https://github.com/monitoring-forge/check_http2/pull/45
