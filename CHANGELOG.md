@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.0.29](https://github.com/monitoring-forge/check_http2/compare/v0.0.28...v0.0.29) - 2027-01-02
+
+- Sync files with `monitoring-forge/github-common` by @monitoring-forge-files-sync-action[bot] in https://github.com/monitoring-forge/check_http2/pull/58
+
 ## [v0.0.28](https://github.com/monitoring-forge/check_http2/compare/v0.0.27...v0.0.28) - 2026-12-28
 
 - ci: bump Songmu/tagpr from 1.22.0 to 1.22.1 in the tagpr group by @dependabot[bot] in https://github.com/monitoring-forge/check_http2/pull/53
